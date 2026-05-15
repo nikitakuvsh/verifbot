@@ -1,57 +1,59 @@
 from dotenv import load_dotenv
 import os
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Update,
+)
+
 from telegram.ext import (
     Application,
     CommandHandler,
     CallbackQueryHandler,
+    ChatJoinRequestHandler,
     ContextTypes,
 )
-from telegram.error import Forbidden, BadRequest
 
+from telegram.error import (
+    Forbidden,
+    BadRequest
+)
 
 # =========================================
-# ЗАГРУЗКА .env
+# CONFIG
 # =========================================
 load_dotenv()
 
 TOKEN = os.getenv("BOT_TOKEN")
 
+# КАНАЛ КУДА ПОДАЮТ ЗАЯВКУ
+CHANNEL_ID = os.getenv("CHANNEL_ID")
 
-# =========================================
 # КАНАЛ ДЛЯ ПРОВЕРКИ ПОДПИСКИ
-# =========================================
-REQUIRED_CHANNEL = (
-    -1003808440892,
-    "https://t.me/nikitakuvsh_developer",
-    "Моя разработка"
-)
+REQUIRED_CHANNEL_ID = os.getenv("REQUIRED_CHANNEL_ID")
+
+# ССЫЛКА НА КАНАЛ
+REQUIRED_CHANNEL_URL = "https://t.me/nikitakuvsh_developer"
 
 
 # =========================================
-# КАНАЛ ПОСЛЕ ПРОВЕРКИ
-# =========================================
-TARGET_CHANNEL_URL = "https://t.me/+N7eQzc4y5Ek3Yjky"
-
-
-# =========================================
-# КНОПКИ
+# КЛАВИАТУРА ПРОВЕРКИ
 # =========================================
 def subscribe_keyboard():
-    _, url, title = REQUIRED_CHANNEL
-
     buttons = [
-        [InlineKeyboardButton(f"📌 Подписаться: {title}", url=url)],
-        [InlineKeyboardButton("✅ Проверить подписку", callback_data="check_sub")]
-    ]
-
-    return InlineKeyboardMarkup(buttons)
-
-
-def success_keyboard():
-    buttons = [
-        [InlineKeyboardButton("🚀 Перейти в канал", url=TARGET_CHANNEL_URL)]
+        [
+            InlineKeyboardButton(
+                "📌 Подписаться",
+                url=REQUIRED_CHANNEL_URL
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "✅ Проверить подписку",
+                callback_data="check_sub"
+            )
+        ]
     ]
 
     return InlineKeyboardMarkup(buttons)
@@ -60,87 +62,202 @@ def success_keyboard():
 # =========================================
 # ПРОВЕРКА ПОДПИСКИ
 # =========================================
-async def is_subscribed(user_id: int, context: ContextTypes.DEFAULT_TYPE):
-    chat_id, _, _ = REQUIRED_CHANNEL
-
+async def is_subscribed(
+    user_id: int,
+    context: ContextTypes.DEFAULT_TYPE
+):
     try:
-        member = await context.bot.get_chat_member(chat_id, user_id)
+        member = await context.bot.get_chat_member(
+            REQUIRED_CHANNEL_ID,
+            user_id
+        )
 
-        return member.status not in ["left", "kicked"]
+        return member.status not in [
+            "left",
+            "kicked"
+        ]
 
-    except Forbidden:
+    except Exception:
         return False
 
 
 # =========================================
 # /start
 # =========================================
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    user_id = update.effective_user.id
-
-    subscribed = await is_subscribed(user_id, context)
-
-    if not subscribed:
-        await update.message.reply_text(
-            "🤖 Чтобы подтвердить, что вы не бот,\n"
-            "подпишитесь на канал ниже 👇",
-            reply_markup=subscribe_keyboard(),
-        )
-        return
+async def start(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE
+):
 
     await update.message.reply_text(
-        "✅ Вы уже прошли проверку!",
-        reply_markup=success_keyboard(),
+        "👋 Привет!\n\n"
+        "Для вступления в канал "
+        "необходимо подтвердить "
+        "подписку 👇",
+        reply_markup=subscribe_keyboard()
     )
 
 
 # =========================================
-# CALLBACK КНОПКИ ПРОВЕРКИ
+# JOIN REQUEST
 # =========================================
-async def check_sub_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def join_request(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE
+):
+    user = update.chat_join_request.from_user
+
+    try:
+        await context.bot.send_message(
+            chat_id=user.id,
+            text=(
+                f"{user.first_name}, приветствую 👋\n\n"
+                "Заявку увидел ⏳\n\n"
+                "Добавление происходит "
+                "не сразу — обычно "
+                "в течение суток.\n\n"
+                "Я веду канал "
+                "в закрытом формате, "
+                "поэтому не пускаю "
+                "всех подряд.\n\n"
+                "Подпишись на канал "
+                "и подтверди подписку "
+                "для прохождения "
+                "модерации 👇"
+            ),
+            reply_markup=subscribe_keyboard()
+        )
+
+    except Forbidden:
+        print(
+            f"Пользователь {user.id} "
+            f"не открыл бота"
+        )
+
+
+# =========================================
+# ПРОВЕРКА ПОДПИСКИ CALLBACK
+# =========================================
+async def check_sub_callback(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE
+):
     query = update.callback_query
-    user_id = query.from_user.id
+    user = query.from_user
 
     await query.answer()
 
-    subscribed = await is_subscribed(user_id, context)
+    subscribed = await is_subscribed(
+        user.id,
+        context
+    )
 
     if not subscribed:
+
         try:
             await query.edit_message_text(
-                "❌ Вы ещё не подписались на канал.\n\n"
-                "Подпишитесь и нажмите проверить ещё раз 👇",
-                reply_markup=subscribe_keyboard(),
+                "❌ Вы ещё не подписались "
+                "на канал.\n\n"
+                "Подпишитесь и нажмите "
+                "проверить ещё раз 👇",
+                reply_markup=subscribe_keyboard()
             )
 
         except BadRequest as e:
+
             if "Message is not modified" in str(e):
+
                 await query.answer(
-                    "Вы всё ещё не подписаны 😉",
+                    "Вы ещё не подписались 😉",
                     show_alert=True
                 )
+
             else:
                 raise
 
         return
 
-    await query.edit_message_text(
-        "✅ Вы успешно прошли проверку на бота!",
-        reply_markup=success_keyboard(),
-    )
+    try:
+        try:
+            member = await context.bot.get_chat_member(
+                CHANNEL_ID,
+                user.id
+            )
+
+            # если уже в канале
+            if member.status not in ["left", "kicked"]:
+
+                await query.edit_message_text(
+                    "✅ Вы уже находитесь в канале 🚀"
+                )
+
+                return
+
+        except Exception:
+            pass
+
+
+        # approve только если ещё не внутри
+        await context.bot.approve_chat_join_request(
+            chat_id=CHANNEL_ID,
+            user_id=user.id
+        )
+        # СОЗДАЁМ ОДНОРАЗОВУЮ ССЫЛКУ
+        invite_link = await context.bot.create_chat_invite_link(
+            chat_id=CHANNEL_ID,
+            member_limit=1
+        )
+
+        await query.edit_message_text(
+            "✅ Подписка подтверждена!\n\n"
+            "Заявка одобрена 🚀",
+            reply_markup=InlineKeyboardMarkup(
+                [
+                    [
+                        InlineKeyboardButton(
+                            "🚀 Войти в канал",
+                            url=invite_link.invite_link
+                        )
+                    ]
+                ]
+            )
+        )
+
+    except Exception as e:
+
+        await query.edit_message_text(
+            f"❌ Ошибка:\n{e}"
+        )
 
 
 # =========================================
-# ЗАПУСК БОТА
+# MAIN
 # =========================================
 def main():
+
     if not TOKEN:
-        raise ValueError("BOT_TOKEN не найден в .env")
+        raise ValueError(
+            "BOT_TOKEN не найден"
+        )
 
     app = Application.builder().token(TOKEN).build()
 
-    app.add_handler(CommandHandler("start", start))
+    # /start
+    app.add_handler(
+        CommandHandler(
+            "start",
+            start
+        )
+    )
 
+    # JOIN REQUEST
+    app.add_handler(
+        ChatJoinRequestHandler(
+            join_request
+        )
+    )
+
+    # ПРОВЕРКА ПОДПИСКИ
     app.add_handler(
         CallbackQueryHandler(
             check_sub_callback,
